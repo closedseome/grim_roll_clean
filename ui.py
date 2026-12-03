@@ -37,6 +37,8 @@ def _pick_serif_font(size: int, bold: bool = False) -> pygame.font.Font:
 
 
 class GraphicalUI:
+    MAX_LOG_ENTRIES = 4
+
     def __init__(self, width: int = 1500, height: int = 900):
         pygame.init()
         self.width = width
@@ -53,6 +55,8 @@ class GraphicalUI:
         self.font_title = _pick_serif_font(54, bold=True)
         self.font_dice = _pick_serif_font(35, bold=True)
         self.font_med = _pick_serif_font(22, bold=True)
+        self.font_log_active = _pick_serif_font(18, bold=True)
+        self.font_log_old = _pick_serif_font(16, bold=False)
         self.font_btn = _pick_serif_font(22, bold=True)
         self.font_top_btn = _pick_serif_font(18, bold=True)
         self.font_card_title = _pick_serif_font(17, bold=True)
@@ -91,6 +95,10 @@ class GraphicalUI:
         self.reward_rects = []
         self.end_turn_rect = pygame.Rect(0, 0, 210, 44)
         self.end_turn_rect.center = (self.width // 2, self.height - 26)
+
+        # История последних действий для центральной панели
+        self.action_log: list[str] = []
+        self._last_logged_msg: str | None = None
 
     def toggle_fullscreen(self):
         """Переключает полноэкранный и оконный режимы."""
@@ -150,6 +158,8 @@ class GraphicalUI:
         """Безопасно перезапускает бой через engine.reset()."""
         self.dice_rects.clear()
         self.card_rects.clear()
+        self.action_log.clear()
+        self._last_logged_msg = None
         try:
             if hasattr(engine, "reset") and self._can_call_without_args(engine.reset):
                 engine.reset()
@@ -158,6 +168,20 @@ class GraphicalUI:
         except Exception as exc:
             if hasattr(engine, "status_message"):
                 engine.status_message = f"Ошибка рестарта: {exc}"
+
+    def _sync_action_log(self, message: str):
+        """Добавляет новые события в ленту истории боя (разбивая многострочные отчёты)."""
+        if not message or message == self._last_logged_msg:
+            return
+        self._last_logged_msg = message
+
+        lines = [line.strip() for line in message.splitlines() if line.strip()]
+        for line in lines:
+            if not self.action_log or self.action_log[-1] != line:
+                self.action_log.append(line)
+
+        if len(self.action_log) > self.MAX_LOG_ENTRIES:
+            self.action_log = self.action_log[-self.MAX_LOG_ENTRIES:]
 
     def draw(self, engine: BattleEngine):
         """Отрисовывает текущий экран; поверх боя — экран выбора награды."""
@@ -252,24 +276,100 @@ class GraphicalUI:
                 rarity_surf, rarity_surf.get_rect(center=(rect.centerx, rect.bottom - 18))
             )
 
-    def _draw_status_banner(self, message: str, center_y: int = 37):
-        """Рисует плашку с текстом статуса."""
-        if not message:
+    def _draw_center_action_panel(self, message: str, turn: int):
+        """Рисует аккуратную центральную панель с лентой из 4 последних действий."""
+        self._sync_action_log(message)
+        if not self.action_log:
             return
 
-        text_surf = self.font_med.render(message, True, TEXT_COLOR)
-        pad_x = 34
-        banner_w = max(320, text_surf.get_width() + pad_x * 2)
-        banner_h = 44
-        banner_rect = pygame.Rect(0, 0, banner_w, banner_h)
-        banner_rect.center = (self.width // 2, center_y)
+        panel_w = 560
+        panel_h = 196
+        panel_rect = pygame.Rect(0, 0, panel_w, panel_h)
+        panel_rect.center = (self.width // 2, 318)
 
-        banner_bg = pygame.Surface((banner_rect.w, banner_rect.h), pygame.SRCALPHA)
-        pygame.draw.rect(banner_bg, (12, 16, 26, 205), banner_bg.get_rect(), border_radius=8)
-        self.canvas.blit(banner_bg, banner_rect.topleft)
+        # Полупрозрачная подложка
+        panel_bg = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
+        pygame.draw.rect(panel_bg, (12, 16, 26, 215), panel_bg.get_rect(), border_radius=10)
+        self.canvas.blit(panel_bg, panel_rect.topleft)
 
-        text_rect = text_surf.get_rect(center=banner_rect.center)
-        self.canvas.blit(text_surf, text_rect)
+        # Двойная золотая рамка в стиле карт
+        pygame.draw.rect(self.canvas, GOLD_BORDER, panel_rect, width=2, border_radius=10)
+        inner_rect = panel_rect.inflate(-8, -8)
+        pygame.draw.rect(self.canvas, (95, 78, 46), inner_rect, width=1, border_radius=7)
+
+        # Заголовок панели и тонкий разделитель
+        header_surf = self.font_card_cond.render(
+            f"ХРОНИКА БОЯ  •  ХОД {turn}", True, GOLD_TEXT
+        )
+        self.canvas.blit(
+            header_surf,
+            header_surf.get_rect(centerx=panel_rect.centerx, y=panel_rect.y + 11),
+        )
+        sep_y = panel_rect.y + 32
+        pygame.draw.line(
+            self.canvas,
+            (95, 78, 46),
+            (panel_rect.x + 24, sep_y),
+            (panel_rect.right - 24, sep_y),
+            width=1,
+        )
+
+        # Отрисовка записей сверху вниз (последняя — самая яркая)
+        max_text_w = panel_w - 48
+        entries = self.action_log[-self.MAX_LOG_ENTRIES:]
+        rendered_blocks = []
+
+        for idx, entry in enumerate(entries):
+            is_latest = idx == len(entries) - 1
+            font = self.font_log_active if is_latest else self.font_log_old
+            prefix = "▸ " if is_latest else "• "
+            if is_latest:
+                color = TEXT_COLOR
+            else:
+                age = len(entries) - 1 - idx
+                shade = max(125, 195 - age * 25)
+                color = (shade, shade + 4, shade + 12)
+
+            wrapped = self._wrap_lines(prefix + entry, font, max_text_w)
+            rendered_blocks.append((wrapped, font, color, is_latest))
+
+        # Оставляем столько последних строк, сколько помещается по высоте
+        avail_h = panel_rect.bottom - (sep_y + 12)
+        visible_lines = []
+        used_h = 0
+        for wrapped, font, color, is_latest in reversed(rendered_blocks):
+            line_h = 22 if is_latest else 19
+            block_h = len(wrapped) * line_h + 4
+            if used_h + block_h > avail_h and visible_lines:
+                break
+            used_h += block_h
+            for line in reversed(wrapped):
+                visible_lines.append((line, font, color, line_h))
+
+        visible_lines.reverse()
+
+        cur_y = sep_y + 10
+        for line, font, color, line_h in visible_lines:
+            surf = font.render(line, True, color)
+            self.canvas.blit(surf, (panel_rect.x + 24, cur_y))
+            cur_y += line_h
+
+    def _wrap_lines(self, text: str, font: pygame.font.Font, max_width: int) -> list[str]:
+        """Разбивает текст на строки по ширине max_width."""
+        words = text.split(" ")
+        lines = []
+        current_line = ""
+        for word in words:
+            test_line = (current_line + " " + word).strip()
+            if font.size(test_line)[0] <= max_width:
+                current_line = test_line
+            else:
+                if current_line:
+                    lines.append(current_line)
+                current_line = word
+        if current_line:
+            lines.append(current_line)
+        return lines
 
     def _draw_top_button(
         self,
@@ -318,8 +418,6 @@ class GraphicalUI:
         )
         self.canvas.blit(stage_text, stage_text.get_rect(center=stage_badge.center))
 
-        self._draw_status_banner(engine.status_message, center_y=37)
-
         self._draw_top_button(self.restart_btn_rect, "Заново", mouse_pos, mouse_down)
         self._draw_top_button(self.menu_btn_rect, "Меню", mouse_pos, mouse_down)
 
@@ -344,6 +442,9 @@ class GraphicalUI:
             name_color=(240, 120, 120),
             sprite=enemy_sprite,
         )
+
+        # Аккуратная центральная панель с хронологией действий
+        self._draw_center_action_panel(engine.status_message, engine.turn)
 
         self.dice_rects.clear()
         dice_size = 68
@@ -484,20 +585,7 @@ class GraphicalUI:
 
     def _draw_centered_text(self, text: str, center_x: int, y: int, max_width: int):
         """Переносит текст по словам и рисует по центру."""
-        words = text.split(" ")
-        lines = []
-        current_line = ""
-        for word in words:
-            test_line = (current_line + " " + word).strip()
-            if self.font_small.size(test_line)[0] <= max_width:
-                current_line = test_line
-            else:
-                if current_line:
-                    lines.append(current_line)
-                current_line = word
-        if current_line:
-            lines.append(current_line)
-
+        lines = self._wrap_lines(text, self.font_small, max_width)
         for i, line in enumerate(lines):
             surf = self.font_small.render(line, True, (198, 202, 212))
             self.canvas.blit(surf, surf.get_rect(centerx=center_x, y=y + i * 15))
