@@ -1,6 +1,15 @@
 from cards import StatusEffect, StatusType
 
 
+STATUS_NAME_MAP = {
+    "Уязвимость": StatusType.VULNERABLE,
+    "Слабость": StatusType.WEAK,
+    "Кровотечение": StatusType.BLEED,
+    "Яд": StatusType.POISON,
+    "Регенерация": StatusType.REGEN,
+}
+
+
 class Entity:
     def __init__(self, name: str, max_hp: int):
         self.name = name
@@ -13,6 +22,12 @@ class Entity:
         """Навешивает статус на сущность; одинаковые статусы просто стекуются."""
         self.statuses.append(status)
 
+    def apply_status(self, status_name: str, duration: int, potency: int = 0) -> None:
+        """Навешивает статус по его строковому названию (используется боссами)."""
+        stype = STATUS_NAME_MAP.get(status_name)
+        if stype is not None:
+            self.add_status(StatusEffect(type=stype, duration=duration, potency=potency))
+
     def get_status(self, stype: StatusType):
         """Возвращает первый активный статус заданного типа или None."""
         for status in self.statuses:
@@ -20,12 +35,15 @@ class Entity:
                 return status
         return None
 
+    def process_turn_statuses(self) -> None:
+        """Совместимость с логикой хода врагов (основной тик происходит в engine.py)."""
+        pass
+
     def tick_statuses(self) -> list[str]:
         """Конец раунда: периодические эффекты и списывание длительности."""
         reports = []
         for status in list(self.statuses):
             if status.type in (StatusType.BLEED, StatusType.POISON):
-                # периодический урон бьёт мимо брони, напрямую в HP
                 self.hp = max(0, self.hp - status.potency)
                 reports.append(f"{self.name}: {status.type.value} −{status.potency} HP")
             elif status.type == StatusType.REGEN:
@@ -38,7 +56,7 @@ class Entity:
         return reports
 
     def take_damage(self, amount: int):
-        """Получает урон: сначала броня, затем уязвимость усилив входящий урон."""
+        """Получает урон: сначала броня, затем уязвимость усиливает входящий урон."""
         vuln = self.get_status(StatusType.VULNERABLE)
         if vuln is not None:
             amount = int(amount * (1 + vuln.potency / 100))
@@ -77,9 +95,20 @@ class Enemy(Entity):
     def __init__(self, name: str, max_hp: int, base_damage: int):
         super().__init__(name, max_hp)
         self.base_damage = base_damage
+        self.turn_count = 0
+        self.next_intent = f"Атака ({base_damage})"
+
+    def _deal_attack(self, player: Player, multiplier: float = 1.0) -> None:
+        """Рассчитывает урон с учётом множителя и статуса Слабость и бьёт игрока."""
+        dmg = int(self.base_damage * multiplier)
+        weak = self.get_status(StatusType.WEAK)
+        if weak is not None:
+            dmg = max(0, int(dmg * (1 - weak.potency / 100)))
+        player.take_damage(dmg)
 
     def take_turn(self, player: Player):
-        """Ход врага; слабость уменьшает его урон."""
+        """Ход обычного врага."""
+        self.turn_count += 1
         print(f"\nХод врага {self.name}!")
         self.process_turn_statuses()
         if not self.is_alive():
@@ -169,7 +198,7 @@ class BloodBerserker(Enemy):
         if not self.enraged and self.hp <= self.max_hp // 2:
             self.enraged = True
             self.base_damage += 4
-            print(f"  🔥 [{self.name}] ВПАДАЕТ В ЯРОСТЬ! Базовый урон увеличен до {self.base_damage}!")
+            print(f"  [{self.name}] ВПАДАЕТ В ЯРОСТЬ! Базовый урон увеличен до {self.base_damage}!")
 
         if self.turn_count % 2 == 0:
             print(f"  [{self.name}] наносит серию ударов!")
@@ -187,3 +216,23 @@ class BoneOverlord(Enemy):
         super().__init__(name="Skeletarch", max_hp=85, base_damage=9)
         self.next_intent = "Проклятие хрупкости (Уязвимость)"
 
+    def take_turn(self, player: Player) -> None:
+        self.turn_count += 1
+        print(f"\nХод Босса: {self.name}!")
+        self.process_turn_statuses()
+        if not self.is_alive():
+            return
+
+        phase = self.turn_count % 3
+        if phase == 1:
+            print(f"  [{self.name}] накладывает проклятие хрупкости!")
+            player.apply_status("Уязвимость", duration=2, potency=50)
+            self.add_block(6)
+            self.next_intent = "Костяной шквал (9)"
+        elif phase == 2:
+            self._deal_attack(player, 1.0)
+            self.next_intent = "Жатва душ (14)"
+        else:
+            print(f"  [{self.name}] обрушивает Жатву душ!")
+            self._deal_attack(player, 1.55)
+            self.next_intent = "Проклятие хрупкости (Уязвимость)"
