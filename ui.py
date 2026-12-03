@@ -2,34 +2,39 @@ import inspect
 import os
 import pygame
 from engine import BattleEngine
-from cards import Rarity
 
-BG_COLOR = (25, 25, 35)
-CARD_COLOR = (45, 50, 65)
-CARD_HOVER = (65, 72, 95)
-DICE_COLOR = (230, 230, 235)
-DICE_SELECTED = (255, 200, 50)
-TEXT_COLOR = (240, 240, 240)
-ACCENT_RED = (200, 60, 60)
-ACCENT_BLUE = (60, 140, 220)
-BTN_COLOR = (70, 160, 90)
+BG_COLOR = (20, 22, 30)
+CARD_BG = (15, 21, 34)
+CARD_BG_HOVER = (24, 34, 54)
+CARD_HEADER_BG = (22, 31, 48)
+CARD_BORDER = (196, 158, 82)
+CARD_BORDER_INNER = (135, 108, 56)
+CARD_BORDER_HOVER = (250, 208, 112)
+CARD_DIVIDER = (110, 92, 58)
+
+DICE_BG = (232, 224, 200)
+DICE_INNER_BG = (242, 236, 216)
+DICE_BORDER = (68, 54, 36)
+DICE_FILIGREE = (152, 134, 98)
+DICE_SELECTED = (255, 222, 118)
+
+TEXT_COLOR = (244, 242, 236)
+TEXT_MUTED = (198, 202, 212)
 GOLD_TEXT = (236, 198, 116)
-GOLD_BORDER = (196, 158, 82)
-GOLD_BORDER_HOVER = (250, 208, 112)
-PANEL_BG = (14, 18, 28)
 
-RARITY_COLORS = {
-    Rarity.COMMON: (200, 200, 210),
-    Rarity.UNCOMMON: (110, 200, 120),
-    Rarity.RARE: (90, 150, 255),
-    Rarity.LEGENDARY: (250, 208, 112),
-}
+ACCENT_RED = (188, 48, 48)
+ACCENT_BLUE = (42, 118, 196)
+HUD_BG = (14, 18, 28)
+
+BTN_BG = (22, 68, 48)
+BTN_BG_HOVER = (30, 92, 65)
+BTN_BORDER = (112, 186, 140)
 
 ASSETS_DIR = "assets"
 
 
 def _pick_serif_font(size: int, bold: bool = False) -> pygame.font.Font:
-    """Подбирает шрифт с засечками, с откатом на системный."""
+    """Подбирает шрифт с засечками (как в настольных RPG), с откатом на системный."""
     for name in ("georgia", "palatinolinotype", "bookantiqua", "timesnewroman"):
         if pygame.font.match_font(name):
             return pygame.font.SysFont(name, size, bold=bold)
@@ -37,13 +42,13 @@ def _pick_serif_font(size: int, bold: bool = False) -> pygame.font.Font:
 
 
 class GraphicalUI:
-    def __init__(self, width: int = 1500, height: int = 900):
+    def __init__(self, width: int = 1000, height: int = 600):
         pygame.init()
-        self.width = width
-        self.height = height
+        self.width = 1500
+        self.height = 900
         self.window_size = (width, height)
-        self.fullscreen = True
-        self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+        self.fullscreen = False
+        self.screen = pygame.display.set_mode(self.window_size)
         self.canvas = pygame.Surface((self.width, self.height))
         pygame.display.set_caption("GRIM ROLL")
 
@@ -61,6 +66,7 @@ class GraphicalUI:
         self.font_card_cond = _pick_serif_font(12, bold=True)
         self.font_small = pygame.font.SysFont("arial", 13)
 
+        # Крупные спрайты и опущенная линия земли (без тени под ногами)
         self.sprite_size = (520, 520)
         self.ground_y = 696
 
@@ -81,24 +87,26 @@ class GraphicalUI:
         )
         self.enemy_sprites: dict[str, pygame.Surface | None] = {}
 
+        # Прямоугольник кнопки «Играть» в главном меню
         self.play_btn_rect = pygame.Rect(0, 0, 318, 40)
         self.play_btn_rect.center = (self.width // 2, 382)
+
+        # Кнопки рестарта и выхода в главное меню справа сверху в бою
         self.menu_btn_rect = pygame.Rect(self.width - 156, 16, 132, 42)
         self.restart_btn_rect = pygame.Rect(self.width - 300, 16, 132, 42)
 
+        # Боевые клик-зоны
         self.dice_rects = []
         self.card_rects = []
-        self.reward_rects = []
         self.end_turn_rect = pygame.Rect(0, 0, 210, 44)
         self.end_turn_rect.center = (self.width // 2, self.height - 26)
 
     def toggle_fullscreen(self):
-        """Переключает полноэкранный и оконный режимы."""
         self.fullscreen = not self.fullscreen
         if self.fullscreen:
             self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         else:
-            self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
+            self.screen = pygame.display.set_mode(self.window_size)
 
     def _load_image(
         self,
@@ -107,7 +115,6 @@ class GraphicalUI:
         convert_alpha: bool = True,
         pixel_art: bool = False,
     ) -> pygame.Surface | None:
-        """Загружает изображение из assets/, возвращает None при ошибке."""
         path = os.path.join(ASSETS_DIR, filename)
         if not os.path.isfile(path):
             return None
@@ -124,7 +131,6 @@ class GraphicalUI:
             return None
 
     def _get_enemy_sprite(self, enemy_name: str) -> pygame.Surface | None:
-        """Возвращает спрайт врага по имени (с кэшированием)."""
         key = enemy_name.strip().lower().replace(" ", "_")
         if key not in self.enemy_sprites:
             self.enemy_sprites[key] = self._load_image(
@@ -133,7 +139,6 @@ class GraphicalUI:
         return self.enemy_sprites[key] or self.default_enemy_sprite
 
     def _can_call_without_args(self, func) -> bool:
-        """Проверяет, можно ли вызвать функцию без аргументов."""
         sig = inspect.signature(func)
         for name, param in sig.parameters.items():
             if name == "self":
@@ -147,20 +152,42 @@ class GraphicalUI:
         return True
 
     def _restart_battle(self, engine: BattleEngine):
-        """Безопасно перезапускает бой через engine.reset()."""
+        """Безопасно перезапускает бой, не роняя окно при ошибке."""
         self.dice_rects.clear()
         self.card_rects.clear()
+
         try:
-            if hasattr(engine, "reset") and self._can_call_without_args(engine.reset):
-                engine.reset()
+            for method_name in ("reset", "restart", "reset_game"):
+                method = getattr(engine, method_name, None)
+                if callable(method) and self._can_call_without_args(method):
+                    method()
+                    break
             else:
-                engine.status_message = "Метод reset() не найден"
+                if self._can_call_without_args(BattleEngine.__init__):
+                    engine.__init__()
+                else:
+                    if hasattr(engine, "current_enemy_idx"):
+                        engine.current_enemy_idx = 0
+                    if hasattr(engine, "dice_pool"):
+                        engine.dice_pool = []
+                    if hasattr(engine, "player") and hasattr(engine.player, "max_hp"):
+                        engine.player.hp = engine.player.max_hp
+                        engine.player.block = 0
+                    for enemy in getattr(engine, "enemies", []):
+                        if hasattr(enemy, "max_hp"):
+                            enemy.hp = enemy.max_hp
+                        if hasattr(enemy, "block"):
+                            enemy.block = 0
+                    if hasattr(engine, "status_message"):
+                        engine.status_message = "Бой начат заново"
+
+            if hasattr(engine, "selected_dice_idx"):
+                engine.selected_dice_idx = None
         except Exception as exc:
             if hasattr(engine, "status_message"):
                 engine.status_message = f"Ошибка рестарта: {exc}"
 
     def draw(self, engine: BattleEngine):
-        """Отрисовывает текущий экран; поверх боя — экран выбора награды."""
         mouse_pos = self._to_canvas_pos(pygame.mouse.get_pos())
         mouse_down = pygame.mouse.get_pressed()[0]
 
@@ -168,8 +195,6 @@ class GraphicalUI:
             self._draw_main_menu(mouse_pos, mouse_down)
         else:
             self._draw_battle_screen(engine, mouse_pos, mouse_down)
-            if getattr(engine, "reward_choices", None):
-                self._draw_reward_overlay(engine, mouse_pos)
 
         out_w, out_h = self.screen.get_size()
         if (out_w, out_h) != (self.width, self.height):
@@ -181,7 +206,7 @@ class GraphicalUI:
         pygame.display.flip()
 
     def _draw_main_menu(self, mouse_pos: tuple[int, int], mouse_down: bool):
-        """Рисует главное меню с кнопкой игры."""
+        """Рисует главный экран с фоном меню и аккуратной реакцией кнопки «Играть»."""
         if self.menu_image is not None:
             self.canvas.blit(self.menu_image, (0, 0))
         elif self.bg_image is not None:
@@ -189,10 +214,15 @@ class GraphicalUI:
             self.canvas.blit(self.menu_dim, (0, 0))
             title_surf = self.font_title.render("GRIM ROLL", True, GOLD_TEXT)
             self.canvas.blit(title_surf, title_surf.get_rect(center=(self.width // 2, 165)))
+            board = pygame.Rect(0, 0, 500, 320)
+            board.center = (self.width // 2, 455)
+            pygame.draw.rect(self.canvas, HUD_BG, board, border_radius=12)
+            pygame.draw.rect(self.canvas, CARD_BORDER, board, width=3, border_radius=12)
         else:
             self.canvas.fill(BG_COLOR)
 
         rect = self.play_btn_rect
+        label = "ИГРАТЬ"
         hovered = rect.collidepoint(mouse_pos)
         pressed = hovered and mouse_down
         draw_rect = rect.move(0, 2) if pressed else rect
@@ -200,64 +230,37 @@ class GraphicalUI:
         if self.menu_image is not None:
             if pressed:
                 overlay = pygame.Surface((draw_rect.w, draw_rect.h), pygame.SRCALPHA)
-                overlay.fill((8, 10, 14, 110))
+                pygame.draw.rect(overlay, (8, 10, 14, 85), overlay.get_rect(), border_radius=10)
                 self.canvas.blit(overlay, draw_rect.topleft)
                 pygame.draw.rect(self.canvas, (255, 220, 130), draw_rect, width=2, border_radius=10)
             elif hovered:
                 overlay = pygame.Surface((draw_rect.w, draw_rect.h), pygame.SRCALPHA)
-                overlay.fill((255, 215, 120, 40))
+                pygame.draw.rect(overlay, (255, 215, 120, 40), overlay.get_rect(), border_radius=10)
                 self.canvas.blit(overlay, draw_rect.topleft)
                 pygame.draw.rect(self.canvas, (255, 220, 130), draw_rect, width=2, border_radius=10)
         else:
-            bg = CARD_HOVER if hovered else CARD_COLOR
-            border = GOLD_BORDER_HOVER if (hovered or pressed) else GOLD_BORDER
+            bg = CARD_BG_HOVER if hovered else CARD_BG
+            border = CARD_BORDER_HOVER if (hovered or pressed) else CARD_BORDER
             pygame.draw.rect(self.canvas, bg, draw_rect, border_radius=8)
             pygame.draw.rect(self.canvas, border, draw_rect, width=2, border_radius=8)
-            txt = self.font_btn.render("ИГРАТЬ", True, GOLD_TEXT if hovered else TEXT_COLOR)
+            txt = self.font_btn.render(label, True, GOLD_TEXT if hovered else TEXT_COLOR)
             self.canvas.blit(txt, txt.get_rect(center=draw_rect.center))
 
-    def _draw_reward_overlay(self, engine: BattleEngine, mouse_pos: tuple[int, int]):
-        """Экран выбора награды: три карты поверх затемнённого боя."""
-        dim = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-        dim.fill((5, 6, 10, 190))
-        self.canvas.blit(dim, (0, 0))
-
-        title = self.font_title.render("ВЫБЕРИТЕ НАГРАДУ", True, GOLD_TEXT)
-        self.canvas.blit(title, title.get_rect(center=(self.width // 2, 170)))
-        hint = self.font_small.render(
-            "Кликните по карте или нажмите клавишу 1 / 2 / 3", True, TEXT_COLOR
-        )
-        self.canvas.blit(hint, hint.get_rect(center=(self.width // 2, 228)))
-
-        self.reward_rects.clear()
-        card_w, card_h = 220, 260
-        spacing = 40
-        count = len(engine.reward_choices)
-        total_w = count * card_w + (count - 1) * spacing
-        start_x = (self.width - total_w) // 2
-        cards_y = 300
-
-        for i, card in enumerate(engine.reward_choices):
-            rect = pygame.Rect(start_x + i * (card_w + spacing), cards_y, card_w, card_h)
-            self.reward_rects.append(rect)
-            self._draw_ornate_card(rect, card, is_hovered=rect.collidepoint(mouse_pos))
-
-            num = self.font_med.render(str(i + 1), True, GOLD_TEXT)
-            self.canvas.blit(num, num.get_rect(center=(rect.centerx, rect.y - 22)))
-
-            rarity_surf = self.font_small.render(
-                card.rarity.value, True, RARITY_COLORS.get(card.rarity, TEXT_COLOR)
-            )
-            self.canvas.blit(
-                rarity_surf, rarity_surf.get_rect(center=(rect.centerx, rect.bottom - 18))
-            )
-
     def _draw_status_banner(self, message: str, center_y: int = 37):
-        """Рисует плашку с текстом статуса."""
+        """Рисует аккуратную плашку с текстом статуса/события, тенью и золотыми акцентами."""
         if not message:
             return
 
-        text_surf = self.font_med.render(message, True, TEXT_COLOR)
+        lower_msg = message.lower()
+        is_event = any(
+            word in lower_msg for word in ("повержен", "появился", "победа", "поражение")
+        )
+        text_color = GOLD_TEXT if is_event else TEXT_COLOR
+        border_color = CARD_BORDER_HOVER if is_event else CARD_BORDER_INNER
+
+        text_surf = self.font_med.render(message, True, text_color)
+        shadow_surf = self.font_med.render(message, True, (6, 8, 12))
+
         pad_x = 34
         banner_w = max(320, text_surf.get_width() + pad_x * 2)
         banner_h = 44
@@ -268,7 +271,18 @@ class GraphicalUI:
         pygame.draw.rect(banner_bg, (12, 16, 26, 205), banner_bg.get_rect(), border_radius=8)
         self.canvas.blit(banner_bg, banner_rect.topleft)
 
+        pygame.draw.rect(self.canvas, border_color, banner_rect, width=1, border_radius=8)
+
+        for rx in (banner_rect.left + 15, banner_rect.right - 15):
+            ry = banner_rect.centery
+            pygame.draw.polygon(
+                self.canvas,
+                border_color,
+                [(rx, ry - 5), (rx + 5, ry), (rx, ry + 5), (rx - 5, ry)],
+            )
+
         text_rect = text_surf.get_rect(center=banner_rect.center)
+        self.canvas.blit(shadow_surf, text_rect.move(1, 2))
         self.canvas.blit(text_surf, text_rect)
 
     def _draw_top_button(
@@ -278,19 +292,18 @@ class GraphicalUI:
         mouse_pos: tuple[int, int],
         mouse_down: bool,
     ):
-        """Рисует кнопку в верхней панели."""
         hovered = rect.collidepoint(mouse_pos)
         pressed = hovered and mouse_down
         draw_rect = rect.move(0, 2) if pressed else rect
         pygame.draw.rect(
             self.canvas,
-            CARD_HOVER if hovered else PANEL_BG,
+            CARD_BG_HOVER if hovered else HUD_BG,
             draw_rect,
             border_radius=6,
         )
         pygame.draw.rect(
             self.canvas,
-            GOLD_BORDER_HOVER if hovered else GOLD_BORDER,
+            CARD_BORDER_HOVER if hovered else CARD_BORDER,
             draw_rect,
             width=2,
             border_radius=6,
@@ -303,16 +316,16 @@ class GraphicalUI:
     def _draw_battle_screen(
         self, engine: BattleEngine, mouse_pos: tuple[int, int], mouse_down: bool
     ):
-        """Рисует экран боя."""
         if self.bg_image is not None:
             self.canvas.blit(self.bg_image, (0, 0))
             self.canvas.blit(self.bg_dim, (0, 0))
         else:
             self.canvas.fill(BG_COLOR)
 
+        # 1. Верхняя панель: этап слева, баннер по центру, кнопки рестарта и меню справа сверху
         stage_badge = pygame.Rect(24, 16, 162, 42)
-        pygame.draw.rect(self.canvas, PANEL_BG, stage_badge, border_radius=6)
-        pygame.draw.rect(self.canvas, GOLD_BORDER, stage_badge, width=2, border_radius=6)
+        pygame.draw.rect(self.canvas, HUD_BG, stage_badge, border_radius=6)
+        pygame.draw.rect(self.canvas, CARD_BORDER, stage_badge, width=2, border_radius=6)
         stage_text = self.font_med.render(
             f"Этап: {engine.current_enemy_idx + 1} / {len(engine.enemies)}", True, GOLD_TEXT
         )
@@ -323,6 +336,7 @@ class GraphicalUI:
         self._draw_top_button(self.restart_btn_rect, "Заново", mouse_pos, mouse_down)
         self._draw_top_button(self.menu_btn_rect, "Меню", mouse_pos, mouse_down)
 
+        # 2. Персонажи и плашки HP (сдвинуты к краям, чтобы крупные спрайты не перекрывали центр)
         enemy_sprite = self._get_enemy_sprite(engine.enemy.name)
         player_center_x = int(self.width * 0.165)
         enemy_center_x = int(self.width * 0.835)
@@ -345,6 +359,7 @@ class GraphicalUI:
             sprite=enemy_sprite,
         )
 
+        # 3. Кубики
         self.dice_rects.clear()
         dice_size = 68
         dice_gap = 18
@@ -364,6 +379,7 @@ class GraphicalUI:
                 self.dice_rects.append(rect)
                 self._draw_ornate_die(rect, val, is_selected=(i == engine.selected_dice_idx))
 
+        # 4. Карточки
         self.card_rects.clear()
         card_w, card_h = 178, 174
         spacing = 12
@@ -383,38 +399,67 @@ class GraphicalUI:
                 self.card_rects.append(rect)
                 self._draw_ornate_card(rect, card, is_hovered=rect.collidepoint(mouse_pos))
 
+        # 5. Кнопка "Конец хода" снизу по центру
         btn_hovered = self.end_turn_rect.collidepoint(mouse_pos)
         btn_pressed = btn_hovered and mouse_down
         btn_draw_rect = self.end_turn_rect.move(0, 2) if btn_pressed else self.end_turn_rect
-        btn_color = (30, 92, 65) if btn_hovered else (22, 68, 48)
+        btn_color = BTN_BG_HOVER if btn_hovered else BTN_BG
         pygame.draw.rect(self.canvas, btn_color, btn_draw_rect, border_radius=8)
-        pygame.draw.rect(self.canvas, (112, 186, 140), btn_draw_rect, width=2, border_radius=8)
+        pygame.draw.rect(self.canvas, BTN_BORDER, btn_draw_rect, width=2, border_radius=8)
+        inner_btn = btn_draw_rect.inflate(-6, -6)
+        pygame.draw.rect(self.canvas, (64, 128, 92), inner_btn, width=1, border_radius=6)
 
         btn_text = self.font_btn.render("Конец хода", True, TEXT_COLOR)
         self.canvas.blit(btn_text, btn_text.get_rect(center=btn_draw_rect.center))
 
+    def _blit_centered_glyph(
+        self, font: pygame.font.Font, text: str, center: tuple[int, int], color: tuple
+    ):
+        """Центрирует символ/число по реальному контуру пикселей глифа."""
+        surf = font.render(text, True, color)
+        bbox = surf.get_bounding_rect()
+        if bbox.width > 0 and bbox.height > 0:
+            draw_x = center[0] - (bbox.x + bbox.width / 2)
+            draw_y = center[1] - (bbox.y + bbox.height / 2)
+            self.canvas.blit(surf, (draw_x, draw_y))
+        else:
+            self.canvas.blit(surf, surf.get_rect(center=center))
+
     def _draw_ornate_die(self, rect: pygame.Rect, value: int, is_selected: bool):
-        """Рисует кубик с двойной рамкой."""
+        """Рисует костяную плитку кубика с двойной рамкой, уголками и цифрой по центру."""
         shadow = rect.move(0, 4)
         pygame.draw.rect(self.canvas, (10, 12, 18), shadow, border_radius=9)
 
-        outer_bg = DICE_SELECTED if is_selected else (232, 224, 200)
-        border_col = GOLD_BORDER_HOVER if is_selected else (68, 54, 36)
+        outer_bg = DICE_SELECTED if is_selected else DICE_BG
+        border_col = CARD_BORDER_HOVER if is_selected else DICE_BORDER
+        filigree_col = (140, 102, 32) if is_selected else DICE_FILIGREE
 
         pygame.draw.rect(self.canvas, outer_bg, rect, border_radius=8)
         pygame.draw.rect(self.canvas, border_col, rect, width=3, border_radius=8)
 
         inner = rect.inflate(-12, -12)
-        pygame.draw.rect(self.canvas, (242, 236, 216), inner, border_radius=5)
+        pygame.draw.rect(self.canvas, DICE_INNER_BG, inner, border_radius=5)
+        pygame.draw.rect(self.canvas, filigree_col, inner, width=2, border_radius=5)
 
-        val_surf = self.font_dice.render(str(value), True, (28, 24, 20))
-        self.canvas.blit(val_surf, val_surf.get_rect(center=rect.center))
+        for cx, cy in (
+            (rect.left + 7, rect.top + 7),
+            (rect.right - 8, rect.top + 7),
+            (rect.left + 7, rect.bottom - 8),
+            (rect.right - 8, rect.bottom - 8),
+        ):
+            pygame.draw.circle(self.canvas, filigree_col, (cx, cy), 2)
+
+        val_str = str(value)
+        self._blit_centered_glyph(
+            self.font_dice, val_str, (rect.centerx + 1, rect.centery + 2), (185, 174, 150)
+        )
+        self._blit_centered_glyph(self.font_dice, val_str, rect.center, (28, 24, 20))
 
     def _draw_ornate_card(self, rect: pygame.Rect, card, is_hovered: bool):
-        """Рисует карту с двойной золотой рамкой."""
+        """Рисует карту с двойной золотой рамкой, верхней иконкой и разделителями."""
         draw_rect = rect.move(0, -8) if is_hovered else rect
-        bg = CARD_HOVER if is_hovered else CARD_COLOR
-        border = GOLD_BORDER_HOVER if is_hovered else GOLD_BORDER
+        bg = CARD_BG_HOVER if is_hovered else CARD_BG
+        border = CARD_BORDER_HOVER if is_hovered else CARD_BORDER
 
         if is_hovered:
             glow = draw_rect.inflate(8, 8)
@@ -423,18 +468,80 @@ class GraphicalUI:
         pygame.draw.rect(self.canvas, bg, draw_rect, border_radius=8)
         pygame.draw.rect(self.canvas, border, draw_rect, width=2, border_radius=8)
 
-        title_surf = self.font_card_title.render(card.name, True, TEXT_COLOR)
-        self.canvas.blit(title_surf, title_surf.get_rect(centerx=draw_rect.centerx, y=draw_rect.y + 15))
+        inner_frame = draw_rect.inflate(-7, -7)
+        pygame.draw.rect(self.canvas, CARD_BORDER_INNER, inner_frame, width=1, border_radius=5)
 
-        cond_val = self.font_small.render(f"[{card.condition_desc}]", True, (198, 202, 212))
-        self.canvas.blit(cond_val, cond_val.get_rect(centerx=draw_rect.centerx, y=draw_rect.y + 45))
+        for cx, cy in (
+            (inner_frame.left + 4, inner_frame.top + 4),
+            (inner_frame.right - 5, inner_frame.top + 4),
+            (inner_frame.left + 4, inner_frame.bottom - 5),
+            (inner_frame.right - 5, inner_frame.bottom - 5),
+        ):
+            pygame.draw.circle(self.canvas, border, (cx, cy), 2)
+
+        art_box = pygame.Rect(draw_rect.x + 10, draw_rect.y + 7, draw_rect.w - 20, 31)
+        pygame.draw.rect(self.canvas, CARD_HEADER_BG, art_box, border_radius=5)
+        pygame.draw.rect(self.canvas, CARD_BORDER_INNER, art_box, width=1, border_radius=5)
+        self._draw_card_icon(art_box.center, card, border)
+
+        title_y = art_box.bottom + 3
+        title_surf = self.font_card_title.render(card.name, True, TEXT_COLOR)
+        self.canvas.blit(title_surf, title_surf.get_rect(centerx=draw_rect.centerx, y=title_y))
+
+        div1_y = title_y + 20
+        self._draw_ornate_divider(draw_rect.x + 12, draw_rect.right - 12, div1_y, border)
+
+        cond_label = self.font_card_cond.render("Условия использования", True, GOLD_TEXT)
+        self.canvas.blit(cond_label, cond_label.get_rect(centerx=draw_rect.centerx, y=div1_y + 3))
+
+        cond_val = self.font_small.render(f"[{card.condition_desc}]", True, TEXT_MUTED)
+        self.canvas.blit(cond_val, cond_val.get_rect(centerx=draw_rect.centerx, y=div1_y + 17))
+
+        div2_y = div1_y + 33
+        self._draw_ornate_divider(draw_rect.x + 15, draw_rect.right - 15, div2_y, CARD_DIVIDER)
 
         self._draw_centered_text(
             card.description,
             center_x=draw_rect.centerx,
-            y=draw_rect.y + 75,
+            y=div2_y + 5,
             max_width=draw_rect.w - 22,
         )
+
+    def _draw_ornate_divider(self, x1: int, x2: int, y: int, color: tuple):
+        mid_x = (x1 + x2) // 2
+        pygame.draw.line(self.canvas, color, (x1, y), (mid_x - 6, y), 1)
+        pygame.draw.line(self.canvas, color, (mid_x + 6, y), (x2, y), 1)
+        pygame.draw.polygon(
+            self.canvas,
+            color,
+            [(mid_x, y - 3), (mid_x + 4, y), (mid_x, y + 3), (mid_x - 4, y)],
+        )
+
+    def _draw_card_icon(self, center: tuple[int, int], card, color: tuple):
+        """Рисует золотую векторную эмблему по смыслу карты (щит, меч или выпад)."""
+        cx, cy = center
+        text = f"{card.name} {card.description}".lower()
+
+        if "брон" in text or "оборон" in text or "щит" in text:
+            pts = [
+                (cx - 10, cy - 10),
+                (cx + 10, cy - 10),
+                (cx + 10, cy + 1),
+                (cx, cy + 11),
+                (cx - 10, cy + 1),
+            ]
+            pygame.draw.polygon(self.canvas, color, pts, width=2)
+            pygame.draw.line(self.canvas, color, (cx, cy - 8), (cx, cy + 9), 2)
+        elif "удар" in text or "укол" in text or "тычок" in text or "сокруш" in text:
+            pygame.draw.line(self.canvas, color, (cx - 11, cy + 10), (cx + 11, cy - 10), 2)
+            pygame.draw.line(self.canvas, color, (cx - 9, cy + 2), (cx - 2, cy + 8), 2)
+            pygame.draw.line(self.canvas, color, (cx + 3, cy - 11), (cx + 11, cy - 3), 1)
+        else:
+            pygame.draw.line(self.canvas, color, (cx - 13, cy), (cx + 13, cy), 2)
+            pygame.draw.line(self.canvas, color, (cx + 6, cy - 5), (cx + 13, cy), 2)
+            pygame.draw.line(self.canvas, color, (cx + 6, cy + 5), (cx + 13, cy), 2)
+            pygame.draw.line(self.canvas, color, (cx - 11, cy - 5), (cx + 5, cy - 5), 1)
+            pygame.draw.line(self.canvas, color, (cx - 11, cy + 5), (cx + 5, cy + 5), 1)
 
     def _draw_entity(
         self,
@@ -445,13 +552,16 @@ class GraphicalUI:
         name_color: tuple,
         sprite: pygame.Surface | None = None,
     ):
-        """Рисует плашку HP и спрайт персонажа."""
+        """Плашка с именем и полосой HP сверху, а спрайт стоит ногами на линии земли (ground_y)."""
         hud_w, hud_h = 300, 62
         hud_x = center_x - hud_w // 2
         hud_box = pygame.Rect(hud_x, hud_y, hud_w, hud_h)
 
-        pygame.draw.rect(self.canvas, PANEL_BG, hud_box, border_radius=7)
+        pygame.draw.rect(self.canvas, HUD_BG, hud_box, border_radius=7)
         pygame.draw.rect(self.canvas, bar_color, hud_box, width=2, border_radius=7)
+        pygame.draw.rect(
+            self.canvas, CARD_BORDER_INNER, hud_box.inflate(-4, -4), width=1, border_radius=5
+        )
 
         name_surf = self.font_hud_title.render(entity.name, True, name_color)
         self.canvas.blit(name_surf, name_surf.get_rect(centerx=hud_box.centerx, y=hud_y + 5))
@@ -483,7 +593,6 @@ class GraphicalUI:
             self.canvas.blit(sprite, (sprite_x, sprite_y))
 
     def _draw_centered_text(self, text: str, center_x: int, y: int, max_width: int):
-        """Переносит текст по словам и рисует по центру."""
         words = text.split(" ")
         lines = []
         current_line = ""
@@ -499,11 +608,10 @@ class GraphicalUI:
             lines.append(current_line)
 
         for i, line in enumerate(lines):
-            surf = self.font_small.render(line, True, (198, 202, 212))
+            surf = self.font_small.render(line, True, TEXT_MUTED)
             self.canvas.blit(surf, surf.get_rect(centerx=center_x, y=y + i * 15))
 
     def _to_canvas_pos(self, pos: tuple[int, int]) -> tuple[int, int]:
-        """Переводит координаты экрана в координаты канваса."""
         out_w, out_h = self.screen.get_size()
         if out_w == 0 or out_h == 0:
             return pos
@@ -513,7 +621,6 @@ class GraphicalUI:
         )
 
     def handle_click(self, pos: tuple[int, int], engine: BattleEngine):
-        """Обрабатывает клик мыши с учётом текущего экрана и награды."""
         mapped_pos = self._to_canvas_pos(pos)
 
         if self.screen_state == "menu":
@@ -521,14 +628,7 @@ class GraphicalUI:
                 self.screen_state = "battle"
             return
 
-        # Экран награды: пока карта не выбрана, остальные клики игнорируются
-        if getattr(engine, "reward_choices", None):
-            for i, rect in enumerate(self.reward_rects):
-                if rect.collidepoint(mapped_pos):
-                    engine.pick_reward(i)
-                    return
-            return
-
+        # Экран боя ("battle")
         if self.restart_btn_rect.collidepoint(mapped_pos):
             self._restart_battle(engine)
             return
