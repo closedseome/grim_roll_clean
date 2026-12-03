@@ -2,7 +2,13 @@ import pygame
 import sys
 import random
 
-from entities import Player, Enemy
+from entities import (
+    Player,
+    CatacombGuardian,
+    PlagueAlchemist,
+    BloodBerserker,
+    BoneOverlord,
+)
 from cards import build_starting_deck, build_starting_hand, PunctureCard
 from engine import (
     BattleEngine,
@@ -16,7 +22,7 @@ from ui import GraphicalUI
 
 
 def create_game() -> BattleEngine:
-    """Собирает новую партию: игрок со стартовой рукой и список врагов."""
+    """Собирает новую партию: игрок со стартовой рукой и список боссов."""
     player = Player(name="Ashwalker", max_hp=50)
 
     deck = build_starting_deck()
@@ -28,9 +34,10 @@ def create_game() -> BattleEngine:
     player.deck = hand
 
     enemies = [
-        Enemy(name="Marrow", max_hp=20, base_damage=5),
-        Enemy(name="Darkknight", max_hp=30, base_damage=7),
-        Enemy(name="Bonelord", max_hp=45, base_damage=9),
+        CatacombGuardian(),
+        PlagueAlchemist(),
+        BloodBerserker(),
+        BoneOverlord(),
     ]
 
     # остаток колоды уходит в движок как стопка добора

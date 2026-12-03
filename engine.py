@@ -193,7 +193,7 @@ class BattleEngine:
         self.draw_pile.append(card)
         self.start_player_turn()
         self.status_message = (
-            f"'{card.name}' [{card.rarity.value}] добавлена в колоду! "
+            f"'{card.name}' [{card.rarity.value}] добавлена в колоду!\n"
             + self.status_message
         )
 
@@ -282,9 +282,12 @@ class BattleEngine:
         self.enemy.reset_block()
         self.enemy.take_turn(self.player)
 
+        enemy_events = list(getattr(self.enemy, "last_actions", []))
+
         if not self.player.is_alive():
             self.game_state = "GAME_OVER"
-            self.status_message = "ВЫ ПОГИБЛИ! Нажмите R для рестарта."
+            lines = enemy_events + ["ВЫ ПОГИБЛИ! Нажмите R или «Заново»."]
+            self.status_message = "\n".join(lines)
             return
 
         # конец раунда: кровотечение/яд кусают, регенерация лечит, сроки тают
@@ -292,11 +295,13 @@ class BattleEngine:
 
         if not self.enemy.is_alive():
             self._check_enemy_status()
+            prefix_events = enemy_events + reports
+            if prefix_events:
+                self.status_message = "\n".join(prefix_events + [self.status_message])
         else:
             self.start_player_turn()
-
-        if reports:
-            self.status_message += " Прошлый ход: " + "; ".join(reports)
+            all_events = enemy_events + reports + [self.status_message]
+            self.status_message = "\n".join(all_events)
 
     def _check_enemy_status(self):
         """Переключает на следующего врага или завершает бой победой."""
@@ -338,6 +343,12 @@ class BattleEngine:
             e.hp = e.max_hp
             e.block = 0
             e.statuses = []
+            if hasattr(e, "turn_count"):
+                e.turn_count = 0
+            if hasattr(e, "enraged"):
+                e.enraged = False
+            if hasattr(e, "last_actions"):
+                e.last_actions.clear()
         self.current_enemy_idx = 0
         self.enemy = self.enemies[0]
         self.turn = 0
