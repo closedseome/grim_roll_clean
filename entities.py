@@ -261,3 +261,4 @@ class BoneOverlord(Enemy):
     def __init__(self):
         super().__init__(name="Skeletarch", max_hp=85, base_damage=9)
         self.next_intent = "Проклятие хрупкости (Уязвимость)"
+
