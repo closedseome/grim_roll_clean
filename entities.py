@@ -81,8 +81,109 @@ class Enemy(Entity):
     def take_turn(self, player: Player):
         """Ход врага; слабость уменьшает его урон."""
         print(f"\nХод врага {self.name}!")
-        dmg = self.base_damage
-        weak = self.get_status(StatusType.WEAK)
-        if weak is not None:
-            dmg = max(0, int(dmg * (1 - weak.potency / 100)))
-        player.take_damage(dmg)
+        self.process_turn_statuses()
+        if not self.is_alive():
+            return
+
+        if self.turn_count % 3 == 0:
+            print(f"  [{self.name}] поднимает костяной щит!")
+            self.add_block(5)
+            self._deal_attack(player, 0.7)
+            self.next_intent = f"Атака ({self.base_damage})"
+        else:
+            self._deal_attack(player, 1.0)
+            self.next_intent = "Щит + слабый удар" if (self.turn_count + 1) % 3 == 0 else f"Атака ({self.base_damage})"
+
+
+class CatacombGuardian(Enemy):
+    """Босс 1: Танк. Копит броню и наносит тяжёлый удар раз в 3 хода."""
+    def __init__(self):
+        super().__init__(name="Gravewarden", max_hp=45, base_damage=7)
+        self.next_intent = "Удар щитом (7)"
+
+    def take_turn(self, player: Player) -> None:
+        self.turn_count += 1
+        print(f"\nХод Босса: {self.name}!")
+        self.process_turn_statuses()
+        if not self.is_alive():
+            return
+
+        phase = self.turn_count % 3
+        if phase == 1:
+            self._deal_attack(player, 1.0)
+            self.next_intent = "Глухая стена (+10 брони)"
+        elif phase == 2:
+            print(f"  [{self.name}] уходит в глухую оборону!")
+            self.add_block(10)
+            self.next_intent = "Сокрушающий удар (12)"
+        else:
+            print(f"  [{self.name}] обрушивает молот!")
+            self._deal_attack(player, 1.7)
+            self.next_intent = "Удар щитом (7)"
+
+
+class PlagueAlchemist(Enemy):
+    """Босс 2: Дебаффер. Накладывает Яд и Слабость на игрока, подлечивается."""
+    def __init__(self):
+        super().__init__(name="Plaguewright", max_hp=55, base_damage=6)
+        self.next_intent = "Ядовитый дротик (6 + Яд)"
+
+    def take_turn(self, player: Player) -> None:
+        self.turn_count += 1
+        print(f"\nХод Босса: {self.name}!")
+        self.process_turn_statuses()
+        if not self.is_alive():
+            return
+
+        phase = self.turn_count % 3
+        if phase == 1:
+            self._deal_attack(player, 1.0)
+            player.apply_status("Яд", duration=2, potency=3)
+            self.next_intent = "Ослабляющий газ (Слабость)"
+        elif phase == 2:
+            print(f"  [{self.name}] бросает склянку с удушающим газом!")
+            player.apply_status("Слабость", duration=2, potency=25)
+            self.add_block(4)
+            self.next_intent = "Тёмный эликсир (Лечение + удар)"
+        else:
+            print(f"  [{self.name}] выпивает мутаген!")
+            self.heal(6)
+            self._deal_attack(player, 1.2)
+            self.next_intent = "Ядовитый дротик (6 + Яд)"
+
+
+class BloodBerserker(Enemy):
+    """Босс 3: Берсерк. Впадает в ярость при HP < 50% и бьёт сильнее."""
+    def __init__(self):
+        super().__init__(name="Bloodfrenzy", max_hp=65, base_damage=8)
+        self.enraged = False
+        self.next_intent = "Яростный выпад (8)"
+
+    def take_turn(self, player: Player) -> None:
+        self.turn_count += 1
+        print(f"\nХод Босса: {self.name}!")
+        self.process_turn_statuses()
+        if not self.is_alive():
+            return
+
+        if not self.enraged and self.hp <= self.max_hp // 2:
+            self.enraged = True
+            self.base_damage += 4
+            print(f"  🔥 [{self.name}] ВПАДАЕТ В ЯРОСТЬ! Базовый урон увеличен до {self.base_damage}!")
+
+        if self.turn_count % 2 == 0:
+            print(f"  [{self.name}] наносит серию ударов!")
+            self._deal_attack(player, 0.75)
+            self._deal_attack(player, 0.75)
+            self.next_intent = f"Тяжёлый рубящий удар ({self.base_damage})"
+        else:
+            self._deal_attack(player, 1.0)
+            self.next_intent = "Двойной удар"
+
+
+class BoneOverlord(Enemy):
+    """Босс 4 (Финальный): Повелитель Костей. Комбинирует Уязвимость, броню и мощные атаки."""
+    def __init__(self):
+        super().__init__(name="Skeletarch", max_hp=85, base_damage=9)
+        self.next_intent = "Проклятие хрупкости (Уязвимость)"
+
