@@ -10,6 +10,7 @@ from engine import (
     NoDiceSelectedError,
     InvalidDiceForCardError,
     GameOverError,
+    RewardPendingError,
 )
 from ui import GraphicalUI
 
@@ -19,7 +20,7 @@ def create_game() -> BattleEngine:
     player = Player(name="Ashwalker", max_hp=50)
 
     deck = build_starting_deck()
-    random.shuffle(deck)  # без шафла рука раздаётся по порядку списка
+    random.shuffle(deck)
 
     # "Укол" лежит в руке всегда, остальное добирается из колоды
     hand = [PunctureCard()]
@@ -49,8 +50,6 @@ def main():
                 sys.exit()
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                # неверные ходы движок бросает исключениями,
-                # здесь они превращаются в текст статус-бара
                 try:
                     ui.handle_click(event.pos, engine)
                 except NoDiceSelectedError as e:
@@ -59,15 +58,20 @@ def main():
                     engine.status_message = str(e)
                 except GameOverError as e:
                     engine.status_message = str(e)
+                except RewardPendingError as e:
+                    engine.status_message = str(e)
                 except GameError as e:
                     engine.status_message = f"Ошибка: {e}"
 
             if event.type == pygame.KEYDOWN:
-                # Полноэкранный режим на F11
                 if event.key == pygame.K_F11:
                     ui.toggle_fullscreen()
 
-                # Рестарт игры на клавишу R после победы или поражения
+                # выбор карты-награды после победы над врагом
+                if event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                    idx = {pygame.K_1: 0, pygame.K_2: 1, pygame.K_3: 2}[event.key]
+                    engine.pick_reward(idx)
+
                 if event.key == pygame.K_r:
                     if engine.game_state in ("VICTORY", "GAME_OVER"):
                         engine = create_game()
