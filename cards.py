@@ -1,15 +1,14 @@
 """
-cards.py — Полная система карт и боевой цикл с защитой Укола.
+cards.py — блок карт для игры с кубиками.
+Зависимости: entities.Player, entities.Enemy (используются через BattleContext).
 """
-import random
+from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
+import random
 
 
-# ============================================================
-# 1. РЕДКОСТИ И СТАТУСЫ
-# ============================================================
 class Rarity(Enum):
     COMMON    = "Обычная"
     UNCOMMON  = "Необычная"
@@ -32,9 +31,6 @@ class StatusEffect:
     potency: int = 0
 
 
-# ============================================================
-# 2. ТРЕБОВАНИЯ К КУБИКУ
-# ============================================================
 class DiceRequirement(ABC):
     @abstractmethod
     def matches(self, v: int) -> bool: ...
@@ -51,6 +47,11 @@ class AnyDice(DiceRequirement):
 class EvenDice(DiceRequirement):
     def matches(self, v): return v % 2 == 0
     def describe(self): return "Чётный кубик"
+
+
+class OddDice(DiceRequirement):
+    def matches(self, v): return v % 2 == 1
+    def describe(self): return "Нечётный кубик"
 
 
 class MinDice(DiceRequirement):
@@ -77,11 +78,9 @@ class RangeDice(DiceRequirement):
     def describe(self): return f"Кубик {self.lo}–{self.hi}"
 
 
-# ============================================================
-# 3. КОНТЕКСТ БОЯ
-# ============================================================
 @dataclass
 class BattleContext:
+    """Передаётся в Card.play(). Содержит всё, что нужно картам."""
     dice_pool: list[int]
     spent_dice: list[int] = field(default_factory=list)
     turn: int = 1
@@ -90,6 +89,7 @@ class BattleContext:
     enemy: object = None
 
     def available_dice(self) -> list[int]:
+        """Кубики, которые ещё не потрачены."""
         remaining = list(self.dice_pool)
         for d in self.spent_dice:
             if d in remaining:
@@ -97,38 +97,45 @@ class BattleContext:
         return remaining
 
     def spend(self, dice_value: int) -> None:
+        """Отмечает кубик как потраченный."""
         self.spent_dice.append(dice_value)
 
 
-# ============================================================
-# 4. БАЗОВЫЙ КЛАСС КАРТЫ
-# ============================================================
 class Card:
-    def __init__(self, name: str, description: str, requirement: DiceRequirement, rarity: Rarity, card_id: str = ""):
+    def __init__(
+        self,
+        name: str,
+        description: str,
+        requirement: DiceRequirement,
+        rarity: Rarity,
+        card_id: str = "",
+    ):
         self.name = name
         self.description = description
         self.requirement = requirement
         self.rarity = rarity
         self.card_id = card_id or name
-        self.is_permanent = False  # Если True — карта не сгорает после розыгрыша
+        self.is_permanent = False
 
     @property
     def condition_desc(self) -> str:
         return self.requirement.describe()
 
     def can_use(self, dice_value: int) -> bool:
+        """Проверяет, подходит ли значение кубика для активации."""
         return self.requirement.matches(dice_value)
 
     def play(self, ctx: BattleContext, dice_value: int):
+        """Эффект карты. Переопределяется в наследниках."""
         raise NotImplementedError("Метод play() должен быть реализован в конкретной карте!")
 
+    def __repr__(self):
+        return f"<{self.__class__.__name__} {self.name} [{self.rarity.value}]>"
 
-# ============================================================
-# 5. КАРТЫ
-# ============================================================
-# --- УКОЛ (ЗАЩИЩЕН ОТ УДАЛЕНИЯ) ---
+
 class PunctureCard(Card):
     """Страховка от мёртвой руки — всегда в руке, отдельный слот."""
+
     def __init__(self):
         super().__init__(
             name="Укол",
@@ -137,153 +144,314 @@ class PunctureCard(Card):
             rarity=Rarity.COMMON,
             card_id="puncture",
         )
-        self.is_permanent = True  # <--- ВОТ ЗАЩИТА! Он не удалится.
+        self.is_permanent = True
 
     def play(self, ctx: BattleContext, dice_value: int):
         print(f"Вы используете '{self.name}' со значением {dice_value}!")
         ctx.enemy.take_damage(dice_value)
 
 
-# --- ОБЫЧНЫЕ (Требуют 1 или любой) ---
-class JabCard(Card):
+class CleaveCard(Card):
     def __init__(self):
-        super().__init__("Тычок", "Наносит 1 урон + значение кубика.", ExactDice(1), Rarity.COMMON, "jab")
+        super().__init__(
+            name="Размах",
+            description="Наносит урон, равный значению кубика × 2.",
+            requirement=EvenDice(),
+            rarity=Rarity.COMMON,
+            card_id="cleave",
+        )
 
-    def play(self, ctx, v): ctx.enemy.take_damage(1 + v)
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}' со значением {dice_value}!")
+        ctx.enemy.take_damage(dice_value * 2)
 
 
 class GuardCard(Card):
     def __init__(self):
-        super().__init__("Глухая оборона", "Даёт броню, равную значению кубика + 2.", MaxDice(1), Rarity.COMMON, "guard")
+        super().__init__(
+            name="Глухая оборона",
+            description="Даёт броню, равную значению кубика + 2.",
+            requirement=EvenDice(),
+            rarity=Rarity.COMMON,
+            card_id="guard",
+        )
 
-    def play(self, ctx, v): ctx.player.add_block(v + 2)
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}' со значением {dice_value}!")
+        ctx.player.add_block(dice_value + 2)
+
+
+class QuickJabCard(Card):
+    def __init__(self):
+        super().__init__(
+            name="Быстрый выпад",
+            description="Наносит урон, равный значению кубика + 1.",
+            requirement=MaxDice(3),
+            rarity=Rarity.COMMON,
+            card_id="quick_jab",
+        )
+
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}' со значением {dice_value}!")
+        ctx.enemy.take_damage(dice_value + 1)
 
 
 class FeintCard(Card):
     def __init__(self):
-        super().__init__("Финт", "Даёт 2 брони и наносит 2 урона.", AnyDice(), Rarity.COMMON, "feint")
+        super().__init__(
+            name="Финт",
+            description="Даёт 2 брони и наносит 2 урона.",
+            requirement=AnyDice(),
+            rarity=Rarity.COMMON,
+            card_id="feint",
+        )
 
-    def play(self, ctx, v):
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
         ctx.player.add_block(2)
         ctx.enemy.take_damage(2)
 
 
-# --- НЕОБЫЧНЫЕ (Требуют 2-3) ---
-class CleaveCard(Card):
+class HeavyBlowCard(Card):
     def __init__(self):
-        super().__init__("Размах", "Урон = значение × 2.", RangeDice(2, 3), Rarity.UNCOMMON, "cleave")
+        super().__init__(
+            name="Сокрушение",
+            description="Наносит 12 ед. урона.",
+            requirement=MinDice(5),
+            rarity=Rarity.UNCOMMON,
+            card_id="heavy_blow",
+        )
 
-    def play(self, ctx, v): ctx.enemy.take_damage(v * 2)
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        ctx.enemy.take_damage(12)
+
+
+class VulnerableCard(Card):
+    def __init__(self):
+        super().__init__(
+            name="Раскол брони",
+            description="Накладывает уязвимость на 2 хода (+50% входящего урона).",
+            requirement=OddDice(),
+            rarity=Rarity.UNCOMMON,
+            card_id="vulnerable",
+        )
+
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        return [StatusEffect(StatusType.VULNERABLE, duration=2, potency=50)]
+
+
+class WeakenCard(Card):
+    def __init__(self):
+        super().__init__(
+            name="Оглушение",
+            description="Накладывает слабость на 2 хода (−25% урона врага).",
+            requirement=ExactDice(6),
+            rarity=Rarity.UNCOMMON,
+            card_id="weaken",
+        )
+
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        return [StatusEffect(StatusType.WEAK, duration=2, potency=25)]
 
 
 class BleedCard(Card):
     def __init__(self):
-        super().__init__("Порез", "Кровотечение 3 хода (урон = значению).", RangeDice(2, 3), Rarity.UNCOMMON, "bleed")
+        super().__init__(
+            name="Порез",
+            description="Кровотечение на 3 хода: урон в конце хода = значению кубика.",
+            requirement=EvenDice(),
+            rarity=Rarity.UNCOMMON,
+            card_id="bleed",
+        )
 
-    def play(self, ctx, v): return [StatusEffect(StatusType.BLEED, duration=3, potency=v)]
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        return [StatusEffect(StatusType.BLEED, duration=3, potency=dice_value)]
 
 
-class HeavyBlowCard(Card):
+class PoisonCard(Card):
     def __init__(self):
-        super().__init__("Сокрушение", "Наносит 12 ед. урона.", RangeDice(2, 3), Rarity.UNCOMMON, "heavy_blow")
+        super().__init__(
+            name="Отравленный клинок",
+            description="Накладывает яд на 3 хода (урон = значению кубика каждый ход).",
+            requirement=MinDice(4),
+            rarity=Rarity.UNCOMMON,
+            card_id="poison",
+        )
 
-    def play(self, ctx, v): ctx.enemy.take_damage(12)
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        return [StatusEffect(StatusType.POISON, duration=3, potency=dice_value)]
 
 
-# --- РЕДКИЕ (Требуют 4-5) ---
-class VulnerableCard(Card):
+class RerollCard(Card):
+    """Бесплатный реролл одного кубика. Лимит 2 за бой."""
+
     def __init__(self):
-        super().__init__("Раскол брони", "Уязвимость 2 хода (+50% урона).", RangeDice(4, 5), Rarity.RARE, "vulnerable")
+        super().__init__(
+            name="Второй шанс",
+            description="Перебрасывает один кубик (бесплатно, 2 раза за бой).",
+            requirement=AnyDice(),
+            rarity=Rarity.RARE,
+            card_id="reroll",
+        )
 
-    def play(self, ctx, v): return [StatusEffect(StatusType.VULNERABLE, duration=2, potency=50)]
+    def play(self, ctx: BattleContext, dice_value: int):
+        if ctx.rerolls_left <= 0:
+            print("Рероллы закончились!")
+            return None
+        ctx.rerolls_left -= 1
+        print(f"Вы используете '{self.name}'! Осталось рероллов: {ctx.rerolls_left}")
+        return {"action": "reroll", "spent_dice": dice_value}
+
+
+class BloodlettingCard(Card):
+    def __init__(self):
+        super().__init__(
+            name="Кровопускание",
+            description="Теряете 5 HP, наносите урон = значение × 3.",
+            requirement=MinDice(5),
+            rarity=Rarity.RARE,
+            card_id="bloodletting",
+        )
+
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        ctx.player.take_damage(5)
+        ctx.enemy.take_damage(dice_value * 3)
 
 
 class RegenCard(Card):
     def __init__(self):
-        super().__init__("Второе дыхание", "Регенерация 3 хода (HP = значению).", RangeDice(4, 5), Rarity.RARE, "regen")
+        super().__init__(
+            name="Второе дыхание",
+            description="Регенерация на 3 хода: +значение HP в конце хода.",
+            requirement=MaxDice(3),
+            rarity=Rarity.RARE,
+            card_id="regen",
+        )
 
-    def play(self, ctx, v): return [StatusEffect(StatusType.REGEN, duration=3, potency=v)]
-
-
-class RerollCard(Card):
-    def __init__(self):
-        super().__init__("Второй шанс", "Перебрасывает один кубик (2 раза за бой).", RangeDice(4, 5), Rarity.RARE, "reroll")
-
-    def play(self, ctx, v):
-        if ctx.rerolls_left <= 0: return None
-        ctx.rerolls_left -= 1
-        return {"action": "reroll", "spent_dice": v}
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        return [StatusEffect(StatusType.REGEN, duration=3, potency=dice_value)]
 
 
-# --- ЛЕГЕНДАРНЫЕ (Требуют ровно 6) ---
 class PerfectParryCard(Card):
     def __init__(self):
-        super().__init__("Идеальный блок", "Броня = значение × 2, урон 6.", ExactDice(6), Rarity.LEGENDARY, "perfect_parry")
+        super().__init__(
+            name="Идеальный блок",
+            description="Даёт броню = значение × 2 и наносит 6 урона.",
+            requirement=ExactDice(6),
+            rarity=Rarity.LEGENDARY,
+            card_id="perfect_parry",
+        )
 
-    def play(self, ctx, v):
-        ctx.player.add_block(v * 2)
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        ctx.player.add_block(dice_value * 2)
         ctx.enemy.take_damage(6)
 
 
 class ExecutionCard(Card):
     def __init__(self):
-        super().__init__("Казнь", "Урон = значение × 4.", ExactDice(6), Rarity.LEGENDARY, "execution")
+        super().__init__(
+            name="Казнь",
+            description="Наносит урон = значение × 4.",
+            requirement=ExactDice(6),
+            rarity=Rarity.LEGENDARY,
+            card_id="execution",
+        )
 
-    def play(self, ctx, v): ctx.enemy.take_damage(v * 4)
+    def play(self, ctx: BattleContext, dice_value: int):
+        print(f"Вы используете '{self.name}'!")
+        ctx.enemy.take_damage(dice_value * 4)
 
 
-# ============================================================
-# 6. РЕЕСТР И ФАБРИКА
-# ============================================================
-CARD_REGISTRY = {
-    "puncture": PunctureCard,
-    "jab": JabCard,
-    "guard": GuardCard,
-    "feint": FeintCard,
-    "cleave": CleaveCard,
-    "bleed": BleedCard,
-    "heavy_blow": HeavyBlowCard,
-    "vulnerable": VulnerableCard,
-    "regen": RegenCard,
-    "reroll": RerollCard,
+CARD_REGISTRY: dict[str, type[Card]] = {
+    # common
+    "puncture":      PunctureCard,
+    "cleave":        CleaveCard,
+    "guard":         GuardCard,
+    "quick_jab":     QuickJabCard,
+    "feint":         FeintCard,
+    # uncommon
+    "heavy_blow":    HeavyBlowCard,
+    "vulnerable":    VulnerableCard,
+    "weaken":        WeakenCard,
+    "bleed":         BleedCard,
+    "poison":        PoisonCard,
+    # rare
+    "reroll":        RerollCard,
+    "bloodletting":  BloodlettingCard,
+    "regen":         RegenCard,
+    # legendary
     "perfect_parry": PerfectParryCard,
-    "execution": ExecutionCard,
+    "execution":     ExecutionCard,
 }
 
 REWARD_POOL_IDS = [cid for cid in CARD_REGISTRY if cid != "puncture"]
 
 
 def create_card(card_id: str) -> Card:
+    """Создаёт карту по её идентификатору."""
+    if card_id not in CARD_REGISTRY:
+        raise KeyError(f"Неизвестная карта: {card_id}")
     return CARD_REGISTRY[card_id]()
 
 
-def all_cards() -> list[Card]:
-    return [create_card(cid) for cid in CARD_REGISTRY]
+def all_cards(include_puncture: bool = True) -> list[Card]:
+    """Возвращает список всех карт."""
+    ids = CARD_REGISTRY.keys() if include_puncture else REWARD_POOL_IDS
+    return [create_card(cid) for cid in ids]
 
 
-def roll_reward_choices(count: int = 3) -> list[Card]:
-    pool = [create_card(cid) for cid in REWARD_POOL_IDS]
-    result = []
-    weights = {Rarity.COMMON: 60, Rarity.UNCOMMON: 25, Rarity.RARE: 12, Rarity.LEGENDARY: 3}
+RARITY_WEIGHTS = {
+    Rarity.COMMON:    60,
+    Rarity.UNCOMMON:  25,
+    Rarity.RARE:      12,
+    Rarity.LEGENDARY:  3,
+}
+
+
+def roll_reward_choices(count: int = 3, pool_ids: list[str] | None = None) -> list[Card]:
+    """Возвращает count случайных карт с учётом весов редкости, без повторов."""
+    pool = [create_card(cid) for cid in (pool_ids or REWARD_POOL_IDS)]
+    result: list[Card] = []
     for _ in range(min(count, len(pool))):
-        w = [weights[c.rarity] for c in pool]
-        chosen = random.choices(pool, weights=w, k=1)[0]
+        weights = [RARITY_WEIGHTS[c.rarity] for c in pool]
+        chosen = random.choices(pool, weights=weights, k=1)[0]
         result.append(chosen)
         pool.remove(chosen)
     return result
 
 
-STARTING_DECK = [
-    "cleave", "cleave", "guard", "guard", "jab", "jab", "feint", "feint", "heavy_blow", "bleed"
+STARTING_DECK: list[str] = [
+    "cleave",
+    "cleave",
+    "guard",
+    "guard",
+    "quick_jab",
+    "quick_jab",
+    "feint",
+    "feint",
+    "heavy_blow",
+    "vulnerable",
+    "bleed",
 ]
 
 
 def build_starting_deck() -> list[Card]:
+    """Создаёт стартовую колоду из карт."""
     return [create_card(cid) for cid in STARTING_DECK]
 
 
 def build_starting_hand(deck: list[Card], hand_size: int = 2) -> list[Card]:
+    """Возвращает стартовую руку из колоды (без Укола — он отдельный слот)."""
     hand: list[Card] = []
     for _ in range(min(hand_size, len(deck))):
-        hand.append(deck.pop(0))
+        card = deck.pop(0)
+        hand.append(card)
     return hand
