@@ -1,23 +1,31 @@
 import random
 import functools
 from entities import Player, Enemy
-from cards import BattleContext
-from cards import BattleContext, build_starting_deck, build_starting_hand, PunctureCard
+from cards import (
+    BattleContext,
+    StatusType,
+    REWARD_POOL_IDS,
+    build_starting_deck,
+    build_starting_hand,
+    roll_reward_choices,
+    PunctureCard,
+)
 
 
 class GameError(Exception):
     """Базовая ошибка игры."""
-    pass
 
 
 class NoDiceSelectedError(GameError):
     """Карта сыграна без выбранного кубика."""
+
     def __init__(self):
         super().__init__("Сначала кликните по кубику!")
 
 
 class InvalidDiceForCardError(GameError):
     """Значение кубика не подходит под требование карты."""
+
     def __init__(self, dice_val: int, condition_desc: str):
         self.dice_val = dice_val
         self.condition_desc = condition_desc
@@ -29,6 +37,13 @@ class InvalidDiceForCardError(GameError):
 class GameOverError(GameError):
     """Действие после завершения партии."""
     pass
+
+
+class RewardPendingError(GameError):
+    """Игрок пытается действовать, не взяв награду."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
 
 
 def log_calls(func):
@@ -44,6 +59,7 @@ def log_calls(func):
 
 class DicePool:
     """Обёртка над списком кубиков с доступом как к обычному списку."""
+
     def __init__(self):
         self._dice: list[int] = []
 
@@ -78,39 +94,25 @@ class DicePool:
 
 class BattleEngine:
     MAX_HAND = 4  # больше карт не влезает в ширину окна
-    def reset(self) -> None:
-        """Полный сброс боя: здоровье, колода, рука, кубики, статусы."""
-        deck = build_starting_deck()
-        random.shuffle(deck)
-        self.player.hp = self.player.max_hp
-        self.player.block = 0
-        self.player.deck = [PunctureCard()] + build_starting_hand(deck, hand_size=3)
-        self.draw_pile = deck
-        self.discard_pile = []
-        for e in self.enemies:
-            e.hp = e.max_hp
-            e.block = 0
-        self.current_enemy_idx = 0
-        self.enemy = self.enemies[0]
-        self.turn = 0
-        self.rerolls_left = 2
-        self.active_statuses = []
-        self._game_state = "PLAYING"
-        self.start_player_turn()
+
     def __init__(self, player: Player, enemies: list[Enemy], draw_pile=None):
         self.player = player
         self.enemies = enemies
         self.current_enemy_idx = 0
         self.enemy = self.enemies[self.current_enemy_idx]
+
         self.draw_pile = list(draw_pile or [])
         self.discard_pile: list = []
+
         self.dice_pool = DicePool()
         self._selected_dice_idx = None
         self.status_message = "Ваш ход! Выберите кубик и карту."
         self._game_state = "PLAYING"
+
         self.turn = 0
         self.rerolls_left = 2
-        self.active_statuses = []  # тикание статусов пока не реализовано
+        self.reward_choices: list = []  # 3 карты-награды после победы над врагом
+
         self.start_player_turn()
 
     @property
@@ -164,9 +166,42 @@ class BattleEngine:
                 random.shuffle(self.draw_pile)
             self.player.deck.append(self.draw_pile.pop(0))
 
+    def _available_reward_ids(self) -> list[str]:
+        """Возвращает ID карт, которых ещё нет у игрока (в руке, доборе и сбросе)."""
+        owned_ids = {
+            c.card_id
+            for c in (self.player.deck + self.draw_pile + self.discard_pile)
+        }
+        return [cid for cid in REWARD_POOL_IDS if cid not in owned_ids]
+
+    def _reward_text(self) -> str:
+        """Строка с вариантами награды для статус-бара."""
+        parts = [
+            f"{i + 1}: '{c.name}' [{c.rarity.value}]"
+            for i, c in enumerate(self.reward_choices)
+        ]
+        return "Награда — нажмите клавишу: " + " | ".join(parts)
+
+    def pick_reward(self, choice_index: int) -> None:
+        """Кладёт выбранную награду в стопку добора и начинает ход."""
+        if not self.reward_choices:
+            return
+        if not 0 <= choice_index < len(self.reward_choices):
+            return
+        card = self.reward_choices.pop(choice_index)
+        self.reward_choices = []
+        self.draw_pile.append(card)
+        self.start_player_turn()
+        self.status_message = (
+            f"'{card.name}' [{card.rarity.value}] добавлена в колоду! "
+            + self.status_message
+        )
+
     @log_calls
     def select_dice(self, index: int):
         """Выбирает кубик по индексу (клик мыши)."""
+        if self.reward_choices:
+            raise RewardPendingError(self._reward_text())
         if 0 <= index < len(self.dice_pool):
             self.selected_dice_idx = index
             val = self.dice_pool[index]
@@ -177,11 +212,15 @@ class BattleEngine:
     @log_calls
     def try_play_card(self, card_index: int):
         """Играет карту из руки выбранным кубиком.
+
         Бросает NoDiceSelectedError, InvalidDiceForCardError или
         GameOverError — их ловит main.py и показывает в статус-баре.
         """
         if self.game_state != "PLAYING":
             raise GameOverError("Игра уже завершена!")
+
+        if self.reward_choices:
+            raise RewardPendingError(self._reward_text())
 
         if self.selected_dice_idx is None:
             raise NoDiceSelectedError()
@@ -192,11 +231,10 @@ class BattleEngine:
         if not card.can_use(dice_val):
             raise InvalidDiceForCardError(dice_val, card.condition_desc)
 
-        # === ИСПРАВЛЕНИЕ: универсальные карты остаются в руке ===
+        # сыгранная карта уходит в сброс, кроме постоянных (Укол)
         if not card.is_permanent:
             self.player.deck.pop(card_index)
             self.discard_pile.append(card)
-        # =========================================================
 
         ctx = BattleContext(
             dice_pool=list(self.dice_pool),
@@ -209,8 +247,10 @@ class BattleEngine:
 
         result = card.play(ctx, dice_val)
         self.rerolls_left = ctx.rerolls_left
+
         self.dice_pool.pop(self.selected_dice_idx)
         self.selected_dice_idx = None
+
         self.status_message = f"Использована '{card.name}' ({dice_val})!"
 
         # карта может вернуть спец-действие (реролл) или список статусов
@@ -219,7 +259,12 @@ class BattleEngine:
             self.dice_pool.append(new_val)
             self.status_message += f" Реролл: новый кубик [{new_val}]."
         elif isinstance(result, list) and result:
-            self.active_statuses.extend(result)
+            for status in result:
+                # регенерация лечит игрока, остальные статусы висят на враге
+                if status.type == StatusType.REGEN:
+                    self.player.add_status(status)
+                else:
+                    self.enemy.add_status(status)
             names = ", ".join(s.type.value for s in result)
             self.status_message += f" Статусы: {names}."
 
@@ -227,9 +272,12 @@ class BattleEngine:
 
     @log_calls
     def end_player_turn(self):
-        """Конец хода игрока: атака врага, затем новый ход или поражение."""
+        """Конец хода: атака врага, тикание статусов, новый ход или поражение."""
         if self.game_state != "PLAYING":
             return
+
+        if self.reward_choices:
+            raise RewardPendingError(self._reward_text())
 
         self.enemy.reset_block()
         self.enemy.take_turn(self.player)
@@ -237,8 +285,18 @@ class BattleEngine:
         if not self.player.is_alive():
             self.game_state = "GAME_OVER"
             self.status_message = "ВЫ ПОГИБЛИ! Нажмите R для рестарта."
+            return
+
+        # конец раунда: кровотечение/яд кусают, регенерация лечит, сроки тают
+        reports = self.enemy.tick_statuses() + self.player.tick_statuses()
+
+        if not self.enemy.is_alive():
+            self._check_enemy_status()
         else:
             self.start_player_turn()
+
+        if reports:
+            self.status_message += " Прошлый ход: " + "; ".join(reports)
 
     def _check_enemy_status(self):
         """Переключает на следующего врага или завершает бой победой."""
@@ -246,10 +304,44 @@ class BattleEngine:
             self.current_enemy_idx += 1
             if self.current_enemy_idx < len(self.enemies):
                 self.enemy = self.enemies[self.current_enemy_idx]
-                self.start_player_turn()
-                self.status_message = (
-                    f"Враг повержен! Появился {self.enemy.name}!"
-                )
+                # награда: 3 случайные карты, которых ещё нет в колоде
+                available_ids = self._available_reward_ids()
+                self.reward_choices = roll_reward_choices(3, pool_ids=available_ids)
+                if self.reward_choices:
+                    self.status_message = (
+                        f"Враг повержен! Появился {self.enemy.name}. "
+                        + self._reward_text()
+                    )
+                else:
+                    self.start_player_turn()
+                    self.status_message = (
+                        f"Враг повержен! Появился {self.enemy.name}. Новых карт нет."
+                    )
             else:
                 self.game_state = "VICTORY"
                 self.status_message = "ПОБЕДА! Все враги уничтожены!"
+
+    def reset(self) -> None:
+        """Полный сброс боя: здоровье, колода, рука, кубики, статусы, награды.
+
+        Вызывается кнопкой «Заново» из ui.py.
+        """
+        deck = build_starting_deck()
+        random.shuffle(deck)
+        self.player.hp = self.player.max_hp
+        self.player.block = 0
+        self.player.statuses = []
+        self.player.deck = [PunctureCard()] + build_starting_hand(deck, hand_size=3)
+        self.draw_pile = deck
+        self.discard_pile = []
+        for e in self.enemies:
+            e.hp = e.max_hp
+            e.block = 0
+            e.statuses = []
+        self.current_enemy_idx = 0
+        self.enemy = self.enemies[0]
+        self.turn = 0
+        self.rerolls_left = 2
+        self.reward_choices = []
+        self._game_state = "PLAYING"
+        self.start_player_turn()
