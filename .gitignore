@@ -1,0 +1,21 @@
+# Python: байткод и кэш
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Виртуальные окружения
+.venv/
+venv/
+env/
+
+# IDE и редакторы
+.idea/
+.vscode/
+*.swp
+
+# Системный мусор
+.DS_Store
+Thumbs.db
+
+# Логи и временные файлы
+*.log
